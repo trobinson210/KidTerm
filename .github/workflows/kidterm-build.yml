@@ -1,0 +1,42 @@
+name: KidTerm Build Inspection
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'KidTerm-upload.zip'
+      - '.github/workflows/kidterm-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-and-detect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Inspect uploaded source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="KidTerm-upload.zip"
+          test -f "$archive" || { echo "::error::Missing $archive"; exit 1; }
+          mkdir -p _kidterm_source
+          unzip -q "$archive" -d _kidterm_source
+          echo "Archive entries:"
+          unzip -l "$archive" | tail -n +4 | head -n 100
+          echo
+          echo "Build manifests found:"
+          find _kidterm_source -type f \\( \
+            -name 'gradlew' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' -o \
+            -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'package.json' -o \
+            -name 'Cargo.toml' -o -name 'CMakeLists.txt' -o -name 'Makefile' -o \
+            -name 'pyproject.toml' -o -name 'requirements.txt' -o -name '*.xcodeproj' -o \
+            -name 'Package.swift' -o -name 'build.zig' -o -name '*.sln' -o -name '*.csproj' \\) \
+            -print | sort
+          echo
+          echo "Top-level source layout:"
+          find _kidterm_source -maxdepth 2 -type d -print | sort | head -n 100
