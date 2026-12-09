@@ -66,6 +66,19 @@ jobs:
           test -n "$PROJECT"
           xcodebuild -list -project "$PROJECT"
 
+      - name: Ensure bundle identifier in Info.plist
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          P=Config/Info.plist
+          PB=/usr/libexec/PlistBuddy
+          "$PB" -c "Delete :CFBundleIdentifier" "$P" 2>/dev/null || true
+          "$PB" -c "Add :CFBundleIdentifier string com.tridall.kidterm" "$P"
+          "$PB" -c 'Print :CFBundleExecutable' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleExecutable string $(EXECUTABLE_NAME)' "$P"
+          "$PB" -c "Print :CFBundlePackageType" "$P" >/dev/null 2>&1 || "$PB" -c "Add :CFBundlePackageType string APPL" "$P"
+          "$PB" -c "Print :CFBundleVersion" "$P" >/dev/null 2>&1 || "$PB" -c "Add :CFBundleVersion string 1" "$P"
+          "$PB" -c "Print :CFBundleShortVersionString" "$P" >/dev/null 2>&1 || "$PB" -c "Add :CFBundleShortVersionString string 1.0" "$P"
+          "$PB" -c "Print" "$P"
       - name: Build iOS Simulator
         run: |
           set -euo pipefail
@@ -90,7 +103,7 @@ jobs:
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/KidTerm.xcarchive" PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm GENERATE_INFOPLIST_FILE=YES INFOPLIST_KEY_CFBundleIdentifier=com.tridall.kidterm CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
           APP="$(find "$RUNNER_TEMP/KidTerm.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$APP"
-          ACTUAL_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c \"Print :CFBundleIdentifier\" "$APP/Info.plist")"
+          ACTUAL_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
           echo "Archived app bundle identifier: $ACTUAL_BUNDLE_ID"
           test "$ACTUAL_BUNDLE_ID" = "com.tridall.kidterm"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
