@@ -28,6 +28,23 @@ jobs:
           # XcodeGen declares Resources as a bundle resource directory; keep the
           # build phase valid even when the source archive has no resource files yet.
           mkdir -p _kidterm_source/Resources
+          # Swift 6/Xcode 26 enforces actor isolation for this UI status update.
+          # Route the published status mutation onto the main queue before compiling.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("_kidterm_source/WebGrab.swift")
+          source = p.read_text()
+          bad = 'self.status = "\\(label) \\(i + 1) of \\(todo.count)…"'
+          fixed = 'DispatchQueue.main.async { self.status = "\\(label) \\(i + 1) of \\(todo.count)…" }'
+          if bad in source:
+              source = source.replace(bad, fixed, 1)
+              p.write_text(source)
+              print("Applied main-queue status update compatibility fix.")
+          elif fixed in source:
+              print("Main-queue status update fix already present.")
+          else:
+              raise SystemExit("Expected WebGrab.swift status assignment not found; refusing to patch an unknown source layout.")
+          PY
           test -f _kidterm_source/project.yml
           echo "Source files:"
           find _kidterm_source -maxdepth 2 -type f -print | sort
