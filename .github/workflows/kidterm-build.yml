@@ -1,4 +1,4 @@
-name: KidTerm Multi-Platform Build
+name: KidTerm iOS Build
 
 on:
   push:
@@ -12,128 +12,73 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build on ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux-android
-          - os: macos-latest
-            platform: apple
-          - os: windows-latest
-            platform: windows
-    runs-on: ${{ matrix.os }}
+  ios:
+    name: Generate Xcode project and build iOS
+    runs-on: macos-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
       - name: Extract KidTerm source
-        shell: bash
         run: |
           set -euo pipefail
           test -f KidTerm-upload.zip
           mkdir -p _kidterm_source
           unzip -q KidTerm-upload.zip -d _kidterm_source
-          echo "Extracted source archive."
-          find _kidterm_source -maxdepth 4 -type f | head -n 200
+          test -f _kidterm_source/project.yml
+          echo "Source files:"
+          find _kidterm_source -maxdepth 2 -type f -print | sort
 
-      - name: Build supported targets
-        shell: bash
-        env:
-          TARGET_PLATFORM: ${{ matrix.platform }}
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
         run: |
           set -euo pipefail
-          ROOT="_kidterm_source"
-          find "$ROOT" -name .git -type d -prune -exec rm -rf {} +
-          built=0
+          cd _kidterm_source
+          xcodegen generate --spec project.yml
+          PROJECT="$(find . -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          test -n "$PROJECT"
+          xcodebuild -list -project "$PROJECT"
 
-          if [[ "$TARGET_PLATFORM" == "apple" ]]; then
-            xcodeproj=$(find "$ROOT" -name '*.xcodeproj' -print -quit)
-            workspace=$(find "$ROOT" -name '*.xcworkspace' -print -quit)
-            if [[ -n "$workspace" ]]; then
-              xcodebuild -list -json -workspace "$workspace" > /tmp/kidterm-xcode-list.json
-              scheme=$(python3 -c 'import json; d=json.load(open("/tmp/kidterm-xcode-list.json")); print((d.get("workspace",{}).get("schemes") or [""])[0])')
-              if [[ -n "$scheme" ]]; then
-                xcodebuild -workspace "$workspace" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
-                built=1
-              fi
-            elif [[ -n "$xcodeproj" ]]; then
-              xcodebuild -list -json -project "$xcodeproj" > /tmp/kidterm-xcode-list.json
-              scheme=$(python3 -c 'import json; d=json.load(open("/tmp/kidterm-xcode-list.json")); print((d.get("project",{}).get("schemes") or [""])[0])')
-              if [[ -n "$scheme" ]]; then
-                xcodebuild -project "$xcodeproj" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
-                built=1
-              fi
-            fi
-            if find "$ROOT" -name Package.swift -print -quit | grep -q .; then
-              while IFS= read -r manifest; do
-                (cd "$(dirname "$manifest")" && swift build)
-                built=1
-              done < <(find "$ROOT" -name Package.swift)
-            fi
-            if [[ "$built" -eq 0 ]]; then
-              echo "::notice::No Xcode project/workspace or Swift package found; Apple target not detected."
-            fi
-          fi
+      - name: Build iOS Simulator
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          PROJECT="$(find . -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          LIST="$(mktemp)"
+          xcodebuild -list -json -project "$PROJECT" > "$LIST"
+          SCHEME="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("project",{}).get("schemes") or [""])[0])' "$LIST")"
+          test -n "$SCHEME"
+          echo "Using scheme: $SCHEME"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/KidTermDerived" build
 
-          if [[ "$TARGET_PLATFORM" == "linux-android" ]]; then
-            gradlew=$(find "$ROOT" -name gradlew -type f -print -quit)
-            if [[ -n "$gradlew" ]]; then
-              chmod +x "$gradlew"
-              (cd "$(dirname "$gradlew")" && ./gradlew --no-daemon assembleDebug)
-              built=1
-            fi
-            cargo=$(find "$ROOT" -name Cargo.toml -print -quit)
-            if [[ -n "$cargo" ]]; then
-              (cd "$(dirname "$cargo")" && cargo build --release)
-              built=1
-            fi
-            cmakefile=$(find "$ROOT" -name CMakeLists.txt -print -quit)
-            if [[ -n "$cmakefile" ]]; then
-              cmake -S "$(dirname "$cmakefile")" -B "$RUNNER_TEMP/kidterm-build"
-              cmake --build "$RUNNER_TEMP/kidterm-build" --config Release
-              built=1
-            fi
-          fi
+      - name: Archive iOS device build (unsigned)
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          PROJECT="$(find . -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          LIST="$(mktemp)"
+          xcodebuild -list -json -project "$PROJECT" > "$LIST"
+          SCHEME="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("project",{}).get("schemes") or [""])[0])' "$LIST")"
+          test -n "$SCHEME"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/KidTerm.xcarchive" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+          APP="$(find "$RUNNER_TEMP/KidTerm.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa" Payload)
+          echo "Created unsigned device IPA package. It is not signed for installation or distribution."
 
-          if [[ "$TARGET_PLATFORM" == "windows" ]]; then
-            sln=$(find "$ROOT" -name '*.sln' -print -quit)
-            csproj=$(find "$ROOT" -name '*.csproj' -print -quit)
-            if [[ -n "$sln" ]]; then
-              dotnet build "$sln" --configuration Release
-              built=1
-            elif [[ -n "$csproj" ]]; then
-              dotnet build "$csproj" --configuration Release
-              built=1
-            fi
-            cargo=$(find "$ROOT" -name Cargo.toml -print -quit)
-            if [[ -n "$cargo" ]]; then
-              (cd "$(dirname "$cargo")" && cargo build --release)
-              built=1
-            fi
-            cmakefile=$(find "$ROOT" -name CMakeLists.txt -print -quit)
-            if [[ -n "$cmakefile" ]]; then
-              cmake -S "$(dirname "$cmakefile")" -B "$RUNNER_TEMP/kidterm-build"
-              cmake --build "$RUNNER_TEMP/kidterm-build" --config Release
-              built=1
-            fi
-          fi
-
-          if [[ "$built" -eq 0 ]]; then
-            echo "::notice::No native build manifest for this runner was detected. Inspect source layout and add the project-specific build command."
-          fi
-
-      - name: Upload build outputs
-        if: always()
+      - name: Upload iOS build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kidterm-build-${{ matrix.platform }}
+          name: KidTerm-iOS-build
           path: |
-            _kidterm_source/**/build/outputs/**
-            _kidterm_source/**/target/release/**
-            _kidterm_source/**/build/Release/**
-            _kidterm_source/**/*.app
-            _kidterm_source/**/*.ipa
-          if-no-files-found: ignore
+            ${{ runner.temp }}/KidTermDerived/Build/Products/Debug-iphonesimulator/*.app
+            KidTerm-unsigned.ipa
+            ${{ runner.temp }}/KidTerm.xcarchive
+          if-no-files-found: error
+          compression-level: 1
