@@ -46,23 +46,9 @@ jobs:
               raise SystemExit("Expected WebGrab.swift status assignment not found; refusing to patch an unknown source layout.")
           PY
           test -f _kidterm_source/project.yml
-          # The source project supplies Config/Info.plist explicitly. When that
-          # file exists, Xcode uses it instead of the generated Info.plist;
-          # command-line GENERATE_INFOPLIST_FILE/INFOPLIST_KEY settings do not
-          # add keys to this explicit plist. Ensure the source plist has its ID.
-          python3 - <<'PY'
-          import plistlib
-          from pathlib import Path
-          plist_path = Path("_kidterm_source/Config/Info.plist")
-          if not plist_path.is_file():
-              raise SystemExit(f"Expected explicit app Info.plist not found: {plist_path}")
-          with plist_path.open("rb") as f:
-              info = plistlib.load(f)
-          info["CFBundleIdentifier"] = "com.tridall.kidterm"
-          with plist_path.open("wb") as f:
-              plistlib.dump(info, f, fmt=plistlib.FMT_XML, sort_keys=True)
-          print(f"Set CFBundleIdentifier in {plist_path}")
-          PY
+          # Bundle identity is supplied as an Xcode build setting in both build
+          # and archive commands below. Do not assume a fixed source Info.plist
+          # path: uploaded source bundles may omit it or place it elsewhere.
           echo "Source files:"
           find _kidterm_source -maxdepth 2 -type f -print | sort
 
