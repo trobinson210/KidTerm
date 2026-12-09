@@ -1,4 +1,4 @@
-name: KidTerm Build Inspection
+name: KidTerm Multi-Platform Build
 
 on:
   push:
@@ -12,31 +12,128 @@ permissions:
   contents: read
 
 jobs:
-  inspect-and-detect:
-    runs-on: ubuntu-latest
+  build:
+    name: Build on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-android
+          - os: macos-latest
+            platform: apple
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Inspect uploaded source archive
+      - name: Extract KidTerm source
         shell: bash
         run: |
           set -euo pipefail
-          archive="KidTerm-upload.zip"
-          test -f "$archive" || { echo "::error::Missing $archive"; exit 1; }
+          test -f KidTerm-upload.zip
           mkdir -p _kidterm_source
-          unzip -q "$archive" -d _kidterm_source
-          echo "Archive entries:"
-          unzip -l "$archive" | tail -n +4 | head -n 100
-          echo
-          echo "Build manifests found:"
-          find _kidterm_source -type f \(
-            -name 'gradlew' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' -o
-            -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'package.json' -o
-            -name 'Cargo.toml' -o -name 'CMakeLists.txt' -o -name 'Makefile' -o
-            -name 'pyproject.toml' -o -name 'requirements.txt' -o -name '*.xcodeproj' -o
-            -name 'Package.swift' -o -name 'build.zig' -o -name '*.sln' -o -name '*.csproj'
-          \) -print | sort
-          echo
-          echo "Top-level source layout:"
-          find _kidterm_source -maxdepth 2 -type d -print | sort | head -n 100
+          unzip -q KidTerm-upload.zip -d _kidterm_source
+          echo "Extracted source archive."
+          find _kidterm_source -maxdepth 4 -type f | head -n 200
+
+      - name: Build supported targets
+        shell: bash
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          ROOT="_kidterm_source"
+          find "$ROOT" -name .git -type d -prune -exec rm -rf {} +
+          built=0
+
+          if [[ "$TARGET_PLATFORM" == "apple" ]]; then
+            xcodeproj=$(find "$ROOT" -name '*.xcodeproj' -print -quit)
+            workspace=$(find "$ROOT" -name '*.xcworkspace' -print -quit)
+            if [[ -n "$workspace" ]]; then
+              xcodebuild -list -json -workspace "$workspace" > /tmp/kidterm-xcode-list.json
+              scheme=$(python3 -c 'import json; d=json.load(open("/tmp/kidterm-xcode-list.json")); print((d.get("workspace",{}).get("schemes") or [""])[0])')
+              if [[ -n "$scheme" ]]; then
+                xcodebuild -workspace "$workspace" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+                built=1
+              fi
+            elif [[ -n "$xcodeproj" ]]; then
+              xcodebuild -list -json -project "$xcodeproj" > /tmp/kidterm-xcode-list.json
+              scheme=$(python3 -c 'import json; d=json.load(open("/tmp/kidterm-xcode-list.json")); print((d.get("project",{}).get("schemes") or [""])[0])')
+              if [[ -n "$scheme" ]]; then
+                xcodebuild -project "$xcodeproj" -scheme "$scheme" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+                built=1
+              fi
+            fi
+            if find "$ROOT" -name Package.swift -print -quit | grep -q .; then
+              while IFS= read -r manifest; do
+                (cd "$(dirname "$manifest")" && swift build)
+                built=1
+              done < <(find "$ROOT" -name Package.swift)
+            fi
+            if [[ "$built" -eq 0 ]]; then
+              echo "::notice::No Xcode project/workspace or Swift package found; Apple target not detected."
+            fi
+          fi
+
+          if [[ "$TARGET_PLATFORM" == "linux-android" ]]; then
+            gradlew=$(find "$ROOT" -name gradlew -type f -print -quit)
+            if [[ -n "$gradlew" ]]; then
+              chmod +x "$gradlew"
+              (cd "$(dirname "$gradlew")" && ./gradlew --no-daemon assembleDebug)
+              built=1
+            fi
+            cargo=$(find "$ROOT" -name Cargo.toml -print -quit)
+            if [[ -n "$cargo" ]]; then
+              (cd "$(dirname "$cargo")" && cargo build --release)
+              built=1
+            fi
+            cmakefile=$(find "$ROOT" -name CMakeLists.txt -print -quit)
+            if [[ -n "$cmakefile" ]]; then
+              cmake -S "$(dirname "$cmakefile")" -B "$RUNNER_TEMP/kidterm-build"
+              cmake --build "$RUNNER_TEMP/kidterm-build" --config Release
+              built=1
+            fi
+          fi
+
+          if [[ "$TARGET_PLATFORM" == "windows" ]]; then
+            sln=$(find "$ROOT" -name '*.sln' -print -quit)
+            csproj=$(find "$ROOT" -name '*.csproj' -print -quit)
+            if [[ -n "$sln" ]]; then
+              dotnet build "$sln" --configuration Release
+              built=1
+            elif [[ -n "$csproj" ]]; then
+              dotnet build "$csproj" --configuration Release
+              built=1
+            fi
+            cargo=$(find "$ROOT" -name Cargo.toml -print -quit)
+            if [[ -n "$cargo" ]]; then
+              (cd "$(dirname "$cargo")" && cargo build --release)
+              built=1
+            fi
+            cmakefile=$(find "$ROOT" -name CMakeLists.txt -print -quit)
+            if [[ -n "$cmakefile" ]]; then
+              cmake -S "$(dirname "$cmakefile")" -B "$RUNNER_TEMP/kidterm-build"
+              cmake --build "$RUNNER_TEMP/kidterm-build" --config Release
+              built=1
+            fi
+          fi
+
+          if [[ "$built" -eq 0 ]]; then
+            echo "::notice::No native build manifest for this runner was detected. Inspect source layout and add the project-specific build command."
+          fi
+
+      - name: Upload build outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kidterm-build-${{ matrix.platform }}
+          path: |
+            _kidterm_source/**/build/outputs/**
+            _kidterm_source/**/target/release/**
+            _kidterm_source/**/build/Release/**
+            _kidterm_source/**/*.app
+            _kidterm_source/**/*.ipa
+          if-no-files-found: ignore
