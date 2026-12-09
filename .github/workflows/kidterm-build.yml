@@ -30,13 +30,13 @@ jobs:
           unzip -l "$archive" | tail -n +4 | head -n 100
           echo
           echo "Build manifests found:"
-          find _kidterm_source -type f \\( \
-            -name 'gradlew' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' -o \
-            -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'package.json' -o \
-            -name 'Cargo.toml' -o -name 'CMakeLists.txt' -o -name 'Makefile' -o \
-            -name 'pyproject.toml' -o -name 'requirements.txt' -o -name '*.xcodeproj' -o \
-            -name 'Package.swift' -o -name 'build.zig' -o -name '*.sln' -o -name '*.csproj' \\) \
-            -print | sort
+          find _kidterm_source -type f \(
+            -name 'gradlew' -o -name 'settings.gradle' -o -name 'settings.gradle.kts' -o
+            -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'package.json' -o
+            -name 'Cargo.toml' -o -name 'CMakeLists.txt' -o -name 'Makefile' -o
+            -name 'pyproject.toml' -o -name 'requirements.txt' -o -name '*.xcodeproj' -o
+            -name 'Package.swift' -o -name 'build.zig' -o -name '*.sln' -o -name '*.csproj'
+          \) -print | sort
           echo
           echo "Top-level source layout:"
           find _kidterm_source -maxdepth 2 -type d -print | sort | head -n 100
