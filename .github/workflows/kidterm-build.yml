@@ -73,7 +73,7 @@ jobs:
           SCHEME="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("project",{}).get("schemes") or [""])[0])' "$LIST")"
           test -n "$SCHEME"
           echo "Using scheme: $SCHEME"
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/KidTermDerived" build
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug -destination 'generic/platform=iOS Simulator' PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/KidTermDerived" build
 
       - name: Archive iOS device build (unsigned)
         run: |
@@ -84,7 +84,7 @@ jobs:
           xcodebuild -list -json -project "$PROJECT" > "$LIST"
           SCHEME="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("project",{}).get("schemes") or [""])[0])' "$LIST")"
           test -n "$SCHEME"
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/KidTerm.xcarchive" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/KidTerm.xcarchive" PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
           APP="$(find "$RUNNER_TEMP/KidTerm.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$APP"
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
