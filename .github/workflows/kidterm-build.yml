@@ -52,6 +52,24 @@ jobs:
           echo "Source files:"
           find _kidterm_source -maxdepth 2 -type f -print | sort
 
+      - name: Bundle offline Python, library shelf and MathMind
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          R="$PWD/Resources"
+          mkdir -p "$R/pyodide" "$R/libs" "$R/mathmind"
+          V=0.26.4
+          curl -fsSL -o /tmp/py.tar.bz2 "https://github.com/pyodide/pyodide/releases/download/$V/pyodide-core-$V.tar.bz2"
+          tar -xjf /tmp/py.tar.bz2 -C /tmp
+          for f in pyodide.js pyodide.asm.js pyodide.asm.wasm python_stdlib.zip pyodide-lock.json; do cp "/tmp/pyodide/$f" "$R/pyodide/"; done
+          cd "$R/libs"
+          for u in p5@1.9.4/lib/p5.min.js three@0.149.0/build/three.min.js d3@7.9.0/dist/d3.min.js matter-js@0.19.0/build/matter.min.js chart.js@4.4.1/dist/chart.umd.js; do curl -fsSL -O "https://cdn.jsdelivr.net/npm/$u" || echo "FAILED $u"; done
+          cd ../..
+          test -f mmx_py.zip
+          cp mmx_py.zip "$R/mathmind/"
+          curl -fsSL -o "$R/mathmind/numpy-1.26.4-cp312-cp312-pyodide_2024_0_wasm32.whl" "https://cdn.jsdelivr.net/pyodide/v$V/full/numpy-1.26.4-cp312-cp312-pyodide_2024_0_wasm32.whl"
+          du -sh "$R"/*
+
       - name: Install XcodeGen
         run: |
           brew install xcodegen
