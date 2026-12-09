@@ -25,6 +25,9 @@ jobs:
           test -f KidTerm-upload.zip
           mkdir -p _kidterm_source
           unzip -q KidTerm-upload.zip -d _kidterm_source
+          # XcodeGen declares Resources as a bundle resource directory; keep the
+          # build phase valid even when the source archive has no resource files yet.
+          mkdir -p _kidterm_source/Resources
           test -f _kidterm_source/project.yml
           echo "Source files:"
           find _kidterm_source -maxdepth 2 -type f -print | sort
