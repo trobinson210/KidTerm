@@ -48,3 +48,14 @@ GitHub-hosted macOS runner usage is subject to the repository owner's plan-speci
 - **Termux:** optional Android/Linux execution node; it cannot replace Xcode or the macOS runner.
 
 This is a remote Xcode build control system, not the macOS Xcode desktop UI streamed to the phone. Simulator compilation is possible on the runner; a simulator app bundle is not a physical-iPhone install package.
+
+
+## Device build validation
+
+The device job checks the built app bundle before packaging:
+- `CFBundleIdentifier` must equal `com.tridall.kidterm`.
+- `CFBundleExecutable` must equal `KidTerm`.
+- `CFBundleVersion` and `CFBundleShortVersionString` must be present.
+- The generated IPA is tested with `unzip -t` before upload.
+
+This avoids treating an Xcode archive-validation error as proof that the compiled app's bundle identifier is absent. The workflow does not create a signed distribution archive or install the app on a phone.
