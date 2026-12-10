@@ -203,6 +203,12 @@ jobs:
           set_plist_value CFBundlePackageType string APPL
           set_plist_value CFBundleVersion string 1
           set_plist_value CFBundleShortVersionString string 1.0
+          if ! "$PB" -c 'Set :NSMicrophoneUsageDescription KidTerm uses microphone for voice input.' "$APP_PLIST" 2>/dev/null; then
+            "$PB" -c 'Add :NSMicrophoneUsageDescription string KidTerm uses microphone for voice input.' "$APP_PLIST"
+          fi
+          if ! "$PB" -c 'Set :NSSpeechRecognitionUsageDescription KidTerm uses speech recognition to transcribe mascot questions.' "$APP_PLIST" 2>/dev/null; then
+            "$PB" -c 'Add :NSSpeechRecognitionUsageDescription string KidTerm uses speech recognition to transcribe mascot questions.' "$APP_PLIST"
+          fi
           plutil -lint "$APP_PLIST"
           BUNDLE_ID="$("$PB" -c 'Print :CFBundleIdentifier' "$APP_PLIST")"
           EXECUTABLE="$("$PB" -c 'Print :CFBundleExecutable' "$APP_PLIST")"
