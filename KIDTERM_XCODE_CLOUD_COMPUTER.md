@@ -60,7 +60,7 @@ Encode the files locally before adding them as GitHub environment secrets. On ma
 
 ```sh
 base64 -i AppleDevelopment.p12 | tr -d '\n'
-base64 -i AppleDevelopment.p12 | tr -d '\n'
+base64 -i KidTerm.mobileprovision | tr -d '\n'
 ```
 
 For a free Personal Team, the profile must have `get-task-allow=true` and contain registered device(s). The signing workflow checks this and requires an Apple Development identity in **Development** mode. **Distribution** mode requires a non-development profile and an Apple Distribution identity. Both modes verify the profile's team and app identifier against `com.tridall.kidterm`.
