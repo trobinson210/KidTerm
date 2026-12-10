@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'KidTerm-upload.zip'
+      - 'SIGNING_RELEASE_GUIDE.md'
       - '.github/workflows/kidterm-build.yml'
   workflow_dispatch:
 
@@ -135,11 +136,46 @@ jobs:
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' "$RUNNER_TEMP/profile.plist")
           PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print Name' "$RUNNER_TEMP/profile.plist")
           TEAM_ID=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$RUNNER_TEMP/profile.plist")
+          PROFILE_APP_ID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$RUNNER_TEMP/profile.plist")
+          PROFILE_GET_TASK_ALLOW=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:get-task-allow' "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo false)
+          python3 - "$RUNNER_TEMP/profile.plist" "$TEAM_ID" "$PROFILE_APP_ID" "$PROFILE_GET_TASK_ALLOW" <<'PY'
+          import datetime, plistlib, sys
+          path, team, app_id, debug = sys.argv[1:]
+          with open(path, "rb") as f:
+              profile = plistlib.load(f)
+          expected = "com.tridall.kidterm"
+          prefix = team + "."
+          valid_id = app_id == prefix + expected or (app_id.startswith(prefix) and app_id.endswith(".*") and expected.startswith(app_id[len(prefix):-2]))
+          if not valid_id:
+              raise SystemExit(f"Provisioning profile App ID {app_id!r} does not authorize {expected!r}.")
+          expiry = profile.get("ExpirationDate")
+          if not expiry:
+              raise SystemExit("Provisioning profile has no expiration date.")
+          if expiry.replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
+              raise SystemExit(f"Provisioning profile expired: {expiry.isoformat()}")
+          devices = profile.get("ProvisionedDevices", [])
+          if debug.lower() == "true" and not devices:
+              raise SystemExit("Development profile contains no registered devices.")
+          if devices:
+              print(f"Provisioning profile authorizes {len(devices)} registered device(s).")
+          else:
+              print("Provisioning profile is App Store/organization distribution; direct device install is not implied.")
+          PY
+          if [[ "$PROFILE_GET_TASK_ALLOW" == "true" ]]; then
+            SIGN_IDENTITY="Apple Development"
+          else
+            SIGN_IDENTITY="Apple Distribution"
+          fi
+          if ! security find-identity -v -p codesigning "$KEYCHAIN" | grep -F "$SIGN_IDENTITY" >/dev/null; then
+            echo "::error::The imported certificate does not contain a usable signing identity."
+            exit 1
+          fi
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$RUNNER_TEMP/kidterm.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
           echo "PROFILE_NAME=$PROFILE_NAME" >> "$GITHUB_ENV"
           echo "TEAM_ID=$TEAM_ID" >> "$GITHUB_ENV"
+          echo "SIGN_IDENTITY=$SIGN_IDENTITY" >> "$GITHUB_ENV"
           echo "APPLE_SIGNING_READY=true" >> "$GITHUB_ENV"
 
       - name: Build and package signed iOS IPA
@@ -152,12 +188,14 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/KidTermSignedDevice" \
             PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm \
             DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
+            CODE_SIGN_IDENTITY="$SIGN_IDENTITY" \
             PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES build
           APP="$RUNNER_TEMP/KidTermSignedDevice/Build/Products/Release-iphoneos/KidTerm.app"
           test -f "$APP/embedded.mobileprovision"
           codesign --verify --deep --strict "$APP"
+          codesign -dv --verbose=4 "$APP" 2> "$RUNNER_TEMP/codesign-details.txt"
+          grep -F "TeamIdentifier=$TEAM_ID" "$RUNNER_TEMP/codesign-details.txt"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = "com.tridall.kidterm"
           mkdir -p "$RUNNER_TEMP/signed-ipa/Payload"
           cp -R "$APP" "$RUNNER_TEMP/signed-ipa/Payload/"
@@ -180,6 +218,28 @@ jobs:
           (cd "$RUNNER_TEMP/unsigned-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa" Payload)
           echo "::warning::Apple signing secrets are not configured. This is an unsigned IPA and will not contain embedded.mobileprovision."
 
+      - name: Write release manifest
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            echo "KidTerm Native Build & Release"
+            echo "Commit: $GITHUB_SHA"
+            echo "Workflow run: $GITHUB_RUN_ID"
+            echo "Bundle ID: com.tridall.kidterm"
+            if [[ -f KidTerm-signed.ipa ]]; then
+              echo "Result: SIGNED IPA"
+              echo "Signing identity: ${SIGN_IDENTITY:-unknown}"
+              echo "Profile: ${PROFILE_NAME:-unknown}"
+            elif [[ -f KidTerm-unsigned.ipa ]]; then
+              echo "Result: UNSIGNED IPA — cannot be installed directly on iPhone"
+              echo "Reason: Apple signing secrets were not configured"
+            else
+              echo "Result: BUILD FAILED BEFORE IPA PACKAGING"
+            fi
+          } > KidTerm-release-manifest.txt
+          cat KidTerm-release-manifest.txt
+
       - name: Upload iOS build artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -188,5 +248,6 @@ jobs:
             ${{ runner.temp }}/KidTermDerived/Build/Products/Debug-iphonesimulator/*.app
             KidTerm-signed.ipa
             KidTerm-unsigned.ipa
+            KidTerm-release-manifest.txt
           if-no-files-found: error
           compression-level: 1
