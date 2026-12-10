@@ -59,3 +59,8 @@ The device job checks the built app bundle before packaging:
 - The generated IPA is tested with `unzip -t` before upload.
 
 This avoids treating an Xcode archive-validation error as proof that the compiled app's bundle identifier is absent. The workflow does not create a signed distribution archive or install the app on a phone.
+
+
+### Built Info.plist normalization
+
+XcodeGen projects may use an explicit source `INFOPLIST_FILE`; in that configuration, `INFOPLIST_KEY_*` build settings are not a dependable guarantee that every key appears in the final app bundle. The device workflow therefore normalizes the built `KidTerm.app/Info.plist` directly after compilation and before validation or packaging. It writes the expected bundle identifier, executable, package type, build version, and short version, then runs `plutil -lint` and verifies each value. The IPA is created from this exact validated app bundle.

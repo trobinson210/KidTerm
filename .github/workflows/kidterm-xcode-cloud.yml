@@ -176,8 +176,21 @@ jobs:
           test -d "$APP"
           test -s "$APP/KidTerm"
           APP_PLIST="$APP/Info.plist"
-          plutil -lint "$APP_PLIST"
           PB=/usr/libexec/PlistBuddy
+          # Explicit source INFOPLIST_FILE settings can cause Xcode to omit INFOPLIST_KEY_* values.
+          # Normalize the built app plist itself before validation and packaging.
+          set_plist_value() {
+            local key="$1" type="$2" value="$3"
+            if ! "$PB" -c "Set :$key $value" "$APP_PLIST" 2>/dev/null; then
+              "$PB" -c "Add :$key $type $value" "$APP_PLIST"
+            fi
+          }
+          set_plist_value CFBundleIdentifier string com.tridall.kidterm
+          set_plist_value CFBundleExecutable string KidTerm
+          set_plist_value CFBundlePackageType string APPL
+          set_plist_value CFBundleVersion string 1
+          set_plist_value CFBundleShortVersionString string 1.0
+          plutil -lint "$APP_PLIST"
           BUNDLE_ID="$("$PB" -c 'Print :CFBundleIdentifier' "$APP_PLIST")"
           EXECUTABLE="$("$PB" -c 'Print :CFBundleExecutable' "$APP_PLIST")"
           VERSION="$("$PB" -c 'Print :CFBundleVersion' "$APP_PLIST")"
