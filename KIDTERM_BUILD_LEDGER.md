@@ -44,3 +44,13 @@
 - The workflow continues to keep certificate/profile material in protected GitHub environment secrets, validates the profile team and KidTerm bundle ID, signs nested code before the app, verifies the signature, and packages the IPA.
 - Documented free Personal Team setup, required secrets, mode selection, device restrictions, and the short provisioning lifetime.
 - This change adds workflow support only. It does not create the Apple certificate/profile, register the iPhone, run the signing job, or prove an IPA installs. Those steps require the user's Apple Account and signing assets.
+
+
+## 2026-12-10 — Android / Termux signing feasibility investigation
+
+- Inspected the current `.github/workflows/kidterm-ios-signing.yml` and `KIDTERM_XCODE_CLOUD_COMPUTER.md`.
+- Confirmed the signing job expects a password-protected PKCS#12 file containing an Apple signing identity and private key, a matching `.mobileprovision` profile, and the Apple Team ID, all supplied through protected GitHub environment secrets.
+- Confirmed Android/Termux with OpenSSL can prepare a private key, CSR, PKCS#12 container after certificate issuance, and Base64 secret values.
+- Checked Apple's current documentation: free Personal Team App IDs, devices, certificates, and provisioning profiles are managed directly in Xcode. A Termux-generated CSR is not an Apple-issued certificate and cannot create the required Personal Team provisioning profile.
+- No signing workflow was dispatched and no signing credentials were generated or requested. No signed IPA or successful installation is claimed.
+- Updated the signing documentation to distinguish Android-side cryptographic preparation from Apple's required Personal Team provisioning.
