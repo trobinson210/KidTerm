@@ -35,3 +35,12 @@
   - `KIDTERM_TEAM_ID`: Apple Developer Team ID matching the certificate and profile.
 - These credentials cannot be created by the build workflow and must be supplied by the Apple Developer account owner. Do not paste private keys, certificate files, or passwords into chat or commit them to Git.
 - The signing workflow has not yet run; no signed IPA is claimed.
+
+
+## 2026-12-10 — Free Apple Personal Team signing support
+
+- Added a **Development** signing mode to `.github/workflows/kidterm-ios-signing.yml`, defaulting to Apple's free Personal Team path.
+- Development mode requires an Apple Development identity and a development provisioning profile with `get-task-allow=true` and registered device(s); distribution mode continues to require Apple Distribution and a non-development profile.
+- The workflow continues to keep certificate/profile material in protected GitHub environment secrets, validates the profile team and KidTerm bundle ID, signs nested code before the app, verifies the signature, and packages the IPA.
+- Documented free Personal Team setup, required secrets, mode selection, device restrictions, and the short provisioning lifetime.
+- This change adds workflow support only. It does not create the Apple certificate/profile, register the iPhone, run the signing job, or prove an IPA installs. Those steps require the user's Apple Account and signing assets.
