@@ -17,7 +17,9 @@ final class KidTermMascotVoice: NSObject, ObservableObject {
         let speech = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
-        let microphone = await AVAudioApplication.requestRecordPermission()
+        let microphone = await withCheckedContinuation { continuation in
+            AVAudioSession.sharedInstance().requestRecordPermission { continuation.resume(returning: $0) }
+        }
         let allowed = speech == .authorized && microphone
         authorizationMessage = allowed ? "Voice access is ready." : "Enable Speech Recognition and Microphone access in Settings to use voice."
         return allowed
