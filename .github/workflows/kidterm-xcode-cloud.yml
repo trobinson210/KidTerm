@@ -10,7 +10,12 @@ on:
         default: both
         options: [simulator, archive, both]
   push:
-    branches: [main, 'feature/**']
+    branches: [main, 'feature/**', 'fix/**']
+    paths:
+      - 'KidTerm-upload.zip'
+      - '.github/workflows/kidterm-xcode-cloud.yml'
+      - '.github/scripts/patch_kidterm_xcode_cloud.py'
+  pull_request:
     paths:
       - 'KidTerm-upload.zip'
       - '.github/workflows/kidterm-xcode-cloud.yml'
@@ -129,11 +134,16 @@ jobs:
           "$PB" -c "Add :CFBundleIdentifier string com.tridall.kidterm" "$P"
           "$PB" -c 'Print :CFBundleExecutable' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleExecutable string $(EXECUTABLE_NAME)' "$P"
           "$PB" -c 'Print :CFBundlePackageType' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundlePackageType string APPL' "$P"
-          "$PB" -c 'Print :CFBundleVersion' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleVersion string 1' "$P"
-          "$PB" -c 'Print :CFBundleShortVersionString' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleShortVersionString string 1.0' "$P"
+          "$PB" -c 'Set :CFBundleVersion 1' "$P" 2>/dev/null || "$PB" -c 'Add :CFBundleVersion string 1' "$P"
+          "$PB" -c 'Set :CFBundleShortVersionString 1.0' "$P" 2>/dev/null || "$PB" -c 'Add :CFBundleShortVersionString string 1.0' "$P"
+          plutil -lint "$P"
+          echo "Source bundle metadata:"
+          "$PB" -c 'Print :CFBundleIdentifier' "$P"
+          "$PB" -c 'Print :CFBundleVersion' "$P"
+          "$PB" -c 'Print :CFBundleShortVersionString' "$P"
 
       - name: Build iOS Simulator app
-        if: ${{ github.event_name == 'push' || inputs.build_mode == 'simulator' || inputs.build_mode == 'both' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_mode == 'simulator' || inputs.build_mode == 'both' }}
         run: |
           set -euo pipefail
           cd _kidterm_source
@@ -145,27 +155,43 @@ jobs:
             GENERATE_INFOPLIST_FILE=YES INFOPLIST_KEY_CFBundleIdentifier=com.tridall.kidterm \
             CODE_SIGNING_ALLOWED=NO build
 
-      - name: Create unsigned iOS device archive
-        if: ${{ github.event_name == 'push' || inputs.build_mode == 'archive' || inputs.build_mode == 'both' }}
+      - name: Build and package unsigned iOS device app
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_mode == 'archive' || inputs.build_mode == 'both' }}
         run: |
           set -euo pipefail
           cd _kidterm_source
+          DERIVED="$RUNNER_TEMP/KidTermDevice"
           xcodebuild -project "${{ steps.project.outputs.project }}" \
             -scheme "${{ steps.project.outputs.scheme }}" \
             -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/KidTerm.xcarchive" \
-            -derivedDataPath "$RUNNER_TEMP/KidTermArchiveDerived" \
+            -derivedDataPath "$DERIVED" \
             PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm \
             GENERATE_INFOPLIST_FILE=YES \
             INFOPLIST_KEY_CFBundleIdentifier=com.tridall.kidterm \
             INFOPLIST_KEY_CFBundlePackageType=APPL \
-            CODE_SIGNING_ALLOWED=NO archive
-          APP="$(find "$RUNNER_TEMP/KidTerm.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
-          test -n "$APP"
+            INFOPLIST_KEY_CFBundleVersion=1 \
+            INFOPLIST_KEY_CFBundleShortVersionString=1.0 \
+            CODE_SIGNING_ALLOWED=NO build
+          APP="$DERIVED/Build/Products/Release-iphoneos/KidTerm.app"
+          test -d "$APP"
+          test -s "$APP/KidTerm"
+          APP_PLIST="$APP/Info.plist"
+          plutil -lint "$APP_PLIST"
+          PB=/usr/libexec/PlistBuddy
+          BUNDLE_ID="$("$PB" -c 'Print :CFBundleIdentifier' "$APP_PLIST")"
+          EXECUTABLE="$("$PB" -c 'Print :CFBundleExecutable' "$APP_PLIST")"
+          VERSION="$("$PB" -c 'Print :CFBundleVersion' "$APP_PLIST")"
+          SHORT_VERSION="$("$PB" -c 'Print :CFBundleShortVersionString' "$APP_PLIST")"
+          test "$BUNDLE_ID" = "com.tridall.kidterm"
+          test "$EXECUTABLE" = "KidTerm"
+          test -n "$VERSION"
+          test -n "$SHORT_VERSION"
+          echo "Verified device app: bundle=$BUNDLE_ID executable=$EXECUTABLE version=$SHORT_VERSION ($VERSION)"
           mkdir -p "$RUNNER_TEMP/unsigned-ipa/Payload"
           cp -R "$APP" "$RUNNER_TEMP/unsigned-ipa/Payload/"
           (cd "$RUNNER_TEMP/unsigned-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa" Payload)
-          echo "Unsigned archive and IPA created; signing is required for installation."
+          /usr/bin/unzip -t "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa"
+          echo "Verified unsigned IPA created. Apple signing and provisioning are still required for installation."
 
       - name: Write build report
         if: always()
@@ -176,8 +202,8 @@ jobs:
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Bundle ID: com.tridall.kidterm"
             xcodebuild -version
-            if [[ -d "$RUNNER_TEMP/KidTerm.xcarchive" ]]; then echo "- Archive: created (unsigned)"; else echo "- Archive: not created"; fi
-            if [[ -f KidTerm-unsigned.ipa ]]; then echo "- IPA: unsigned; not directly installable"; fi
+            if [[ -d "$RUNNER_TEMP/KidTermDevice/Build/Products/Release-iphoneos/KidTerm.app" ]]; then echo "- Device app: built"; else echo "- Device app: not built"; fi
+            if [[ -f KidTerm-unsigned.ipa ]]; then echo "- IPA: packaged and ZIP-tested; unsigned, not directly installable"; else echo "- IPA: not created"; fi
           } > KidTerm-Xcode-build-report.md
           cat KidTerm-Xcode-build-report.md
 
@@ -188,7 +214,7 @@ jobs:
           name: KidTerm-Xcode-Computer-${{ github.run_number }}
           path: |
             ${{ runner.temp }}/KidTermSimulator/Build/Products/Debug-iphonesimulator/*.app
-            ${{ runner.temp }}/KidTerm.xcarchive
+            ${{ runner.temp }}/KidTermDevice/Build/Products/Release-iphoneos/KidTerm.app
             KidTerm-unsigned.ipa
             KidTerm-Xcode-build-report.md
           if-no-files-found: warn
