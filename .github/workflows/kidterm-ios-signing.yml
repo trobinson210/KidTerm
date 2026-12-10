@@ -12,6 +12,14 @@ on:
         required: true
         type: string
         default: KidTerm-Xcode-Computer-12
+      signing_mode:
+        description: Personal Team development signing is free; distribution requires paid membership
+        required: true
+        type: choice
+        options:
+          - development
+          - distribution
+        default: development
 
 permissions:
   actions: read
@@ -34,6 +42,7 @@ jobs:
           CERTIFICATE_PASSWORD: ${{ secrets.KIDTERM_CERTIFICATE_PASSWORD }}
           PROFILE: ${{ secrets.KIDTERM_PROVISIONING_PROFILE_BASE64 }}
           TEAM_ID: ${{ secrets.KIDTERM_TEAM_ID }}
+          SIGNING_MODE: ${{ inputs.signing_mode }}
         run: |
           set -euo pipefail
           for name in CERTIFICATE CERTIFICATE_PASSWORD PROFILE TEAM_ID; do
@@ -58,6 +67,7 @@ jobs:
           CERTIFICATE_PASSWORD: ${{ secrets.KIDTERM_CERTIFICATE_PASSWORD }}
           PROFILE: ${{ secrets.KIDTERM_PROVISIONING_PROFILE_BASE64 }}
           TEAM_ID: ${{ secrets.KIDTERM_TEAM_ID }}
+          SIGNING_MODE: ${{ inputs.signing_mode }}
         run: |
           set -euo pipefail
           KEYCHAIN="$RUNNER_TEMP/kidterm-signing.keychain-db"
@@ -70,9 +80,25 @@ jobs:
           security import "$RUNNER_TEMP/distribution.p12" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
-          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F '"' '/Apple Distribution:/ {print $2; exit}')"
+          PROFILE_DEBUG=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:get-task-allow' "$PROFILE_PLIST" 2>/dev/null || echo false)
+          PROFILE_DEVICES=$(/usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$PROFILE_PLIST" >/dev/null 2>&1 && echo true || echo false)
+          if [[ "$SIGNING_MODE" == "development" ]]; then
+            if [[ "$PROFILE_DEBUG" != "true" || "$PROFILE_DEVICES" != "true" ]]; then
+              echo "::error::Free Personal Team signing requires a development profile (get-task-allow=true) with registered device(s)."
+              exit 1
+            fi
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F '"' '/Apple Development:/ {print $2; exit}')"
+            IDENTITY_LABEL="Apple Development"
+          else
+            if [[ "$PROFILE_DEBUG" == "true" ]]; then
+              echo "::error::Distribution mode cannot use a development provisioning profile."
+              exit 1
+            fi
+            IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F '"' '/Apple Distribution:/ {print $2; exit}')"
+            IDENTITY_LABEL="Apple Distribution"
+          fi
           if [[ -z "$IDENTITY" ]]; then
-            echo "::error::The P12 did not import a usable Apple Distribution signing identity."
+            echo "::error::The imported P12 does not contain a usable $IDENTITY_LABEL signing identity."
             exit 1
           fi
           PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
@@ -91,14 +117,17 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "identity_label=$IDENTITY_LABEL" >> "$GITHUB_OUTPUT"
           echo "profile_plist=$PROFILE_PLIST" >> "$GITHUB_OUTPUT"
           echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
-          echo "Signing identity and matching profile imported."
+          echo "mode=$SIGNING_MODE" >> "$GITHUB_OUTPUT"
+          echo "Imported $IDENTITY_LABEL identity and matching $SIGNING_MODE profile."
 
       - name: Sign app and create installable IPA
         env:
           IDENTITY: ${{ steps.signing.outputs.identity }}
           PROFILE_PLIST: ${{ steps.signing.outputs.profile_plist }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
         run: |
           set -euo pipefail
           APP="$(find signed-input -type d -name 'KidTerm.app' -print -quit)"
@@ -119,7 +148,10 @@ jobs:
           cp -R "$APP" "$RUNNER_TEMP/signed-ipa/Payload/"
           (cd "$RUNNER_TEMP/signed-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-signed.ipa" Payload)
           /usr/bin/unzip -t "$GITHUB_WORKSPACE/KidTerm-signed.ipa"
-          echo "Signed IPA created for bundle $BUNDLE_ID."
+          echo "Signed IPA created for bundle $BUNDLE_ID using $SIGNING_MODE signing."
+          if [[ "$SIGNING_MODE" == "development" ]]; then
+            echo "::notice::This Personal Team IPA is for registered test devices, typically expires with its short-lived profile (often 7 days), and is not for App Store distribution."
+          fi
 
       - name: Upload signed iPhone IPA
         uses: actions/upload-artifact@v4
