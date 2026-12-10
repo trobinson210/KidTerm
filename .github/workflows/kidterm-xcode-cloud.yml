@@ -14,6 +14,7 @@ on:
     paths:
       - 'KidTerm-upload.zip'
       - '.github/workflows/kidterm-xcode-cloud.yml'
+      - '.github/scripts/patch_kidterm_xcode_cloud.py'
 
 permissions:
   contents: read
@@ -67,8 +68,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/patch_kidterm_xcode_cloud.py
-          grep -n 'kidterm-xcode-cloud.yml' _kidterm_source/CloudBuild.swift
-          grep -n 'Xcode build' _kidterm_source/CloudBuild.swift
+          if [[ -f _kidterm_source/CloudBuild.swift ]]; then
+            grep -n 'kidterm-xcode-cloud.yml' _kidterm_source/CloudBuild.swift
+          else
+            grep -n 'XcodeCloudComputerView' _kidterm_source/Views.swift
+            test -s _kidterm_source/XcodeCloudComputer.swift
+          fi
 
       - name: Bundle offline Python, libraries and MathMind
         run: |
