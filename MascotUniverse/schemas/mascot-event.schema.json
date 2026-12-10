@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "KidTerm Mascot Event",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "event",
+    "character",
+    "intent",
+    "context"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "event": {
+      "enum": [
+        "mascot.request",
+        "mascot.response",
+        "mascot.tool_result",
+        "mascot.state_changed"
+      ]
+    },
+    "character": {
+      "enum": [
+        "KT",
+        "MathWise",
+        "GeoFox",
+        "PatternPanda",
+        "DragonMath",
+        "SpaceCat"
+      ]
+    },
+    "intent": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "context": {
+      "type": "object"
+    },
+    "permissions_required": {
+      "type": "boolean"
+    },
+    "execution_status": {
+      "enum": [
+        "not_started",
+        "pending",
+        "running",
+        "success",
+        "error",
+        "cancelled"
+      ]
+    },
+    "verified": {
+      "type": "boolean"
+    },
+    "message": {
+      "type": "string",
+      "maxLength": 4000
+    }
+  },
+  "additionalProperties": false
+}

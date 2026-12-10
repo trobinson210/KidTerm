@@ -15,11 +15,15 @@ on:
       - 'KidTerm-upload.zip'
       - '.github/workflows/kidterm-xcode-cloud.yml'
       - '.github/scripts/patch_kidterm_xcode_cloud.py'
+      - '.github/scripts/install_mascot_universe.py'
+      - 'MascotUniverse/**'
   pull_request:
     paths:
       - 'KidTerm-upload.zip'
       - '.github/workflows/kidterm-xcode-cloud.yml'
       - '.github/scripts/patch_kidterm_xcode_cloud.py'
+      - '.github/scripts/install_mascot_universe.py'
+      - 'MascotUniverse/**'
 
 permissions:
   contents: read
@@ -79,6 +83,15 @@ jobs:
             grep -n 'XcodeCloudComputerView' _kidterm_source/Views.swift
             test -s _kidterm_source/XcodeCloudComputer.swift
           fi
+
+      - name: Install KidTerm Mascot Universe
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/install_mascot_universe.py
+          test -s _kidterm_source/MascotUniverseView.swift
+          grep -n 'MascotUniverseView()' _kidterm_source/Views.swift
+          test -s _kidterm_source/Resources/MascotUniverse/characters.json
+          python3 -m unittest discover -s MascotUniverse/tests -v
 
       - name: Bundle offline Python, libraries and MathMind
         run: |
