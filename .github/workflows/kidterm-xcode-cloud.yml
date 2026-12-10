@@ -10,7 +10,7 @@ on:
         default: both
         options: [simulator, archive, both]
   push:
-    branches: [main]
+    branches: [main, 'feature/**']
     paths:
       - 'KidTerm-upload.zip'
       - '.github/workflows/kidterm-xcode-cloud.yml'
