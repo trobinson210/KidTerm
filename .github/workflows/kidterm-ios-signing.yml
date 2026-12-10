@@ -1,0 +1,136 @@
+name: KidTerm iOS signing and IPA release
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run_id:
+        description: GitHub Actions run ID containing the unsigned KidTerm artifact
+        required: true
+        type: string
+      artifact_name:
+        description: Exact artifact name from that run
+        required: true
+        type: string
+        default: KidTerm-Xcode-Computer-12
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: kidterm-ios-signing
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Sign and package KidTerm for iPhone
+    runs-on: macos-latest
+    environment: ios-signing
+    timeout-minutes: 20
+    steps:
+      - name: Validate required signing secrets
+        env:
+          CERTIFICATE: ${{ secrets.KIDTERM_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.KIDTERM_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.KIDTERM_PROVISIONING_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.KIDTERM_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for name in CERTIFICATE CERTIFICATE_PASSWORD PROFILE TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing GitHub Actions secret for $name. See KIDTERM_XCODE_CLOUD_COMPUTER.md."
+              exit 1
+            fi
+          done
+
+      - name: Download unsigned build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          run-id: ${{ inputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+          path: signed-input
+
+      - name: Import Apple certificate and provisioning profile
+        id: signing
+        env:
+          CERTIFICATE: ${{ secrets.KIDTERM_CERTIFICATE_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.KIDTERM_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.KIDTERM_PROVISIONING_PROFILE_BASE64 }}
+          TEAM_ID: ${{ secrets.KIDTERM_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/kidterm-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/distribution.p12"
+          echo "$PROFILE" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/distribution.p12" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F '"' '/Apple Distribution:/ {print $2; exit}')"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "::error::The P12 did not import a usable Apple Distribution signing identity."
+            exit 1
+          fi
+          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
+          PROFILE_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST")
+          APP_IDENTIFIER=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST")
+          if [[ "$PROFILE_TEAM" != "$TEAM_ID" ]]; then
+            echo "::error::Provisioning profile team ID does not match KIDTERM_TEAM_ID."
+            exit 1
+          fi
+          if [[ "$APP_IDENTIFIER" != "$TEAM_ID.com.tridall.kidterm" && "$APP_IDENTIFIER" != "$TEAM_ID.*" ]]; then
+            echo "::error::Provisioning profile does not cover com.tridall.kidterm."
+            exit 1
+          fi
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
+          echo "profile_plist=$PROFILE_PLIST" >> "$GITHUB_OUTPUT"
+          echo "profile_uuid=$PROFILE_UUID" >> "$GITHUB_OUTPUT"
+          echo "Signing identity and matching profile imported."
+
+      - name: Sign app and create installable IPA
+        env:
+          IDENTITY: ${{ steps.signing.outputs.identity }}
+          PROFILE_PLIST: ${{ steps.signing.outputs.profile_plist }}
+        run: |
+          set -euo pipefail
+          APP="$(find signed-input -type d -name 'KidTerm.app' -print -quit)"
+          test -n "$APP"
+          test -s "$APP/KidTerm"
+          APP_PLIST="$APP/Info.plist"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PLIST")
+          test "$BUNDLE_ID" = "com.tridall.kidterm"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$APP/embedded.mobileprovision"
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$PROFILE_PLIST" > "$RUNNER_TEMP/entitlements.plist"
+          # Sign nested code before the containing app bundle.
+          while IFS= read -r nested; do
+            codesign --force --sign "$IDENTITY" --timestamp=none "$nested"
+          done < <(find "$APP" \( -name '*.framework' -o -name '*.appex' -o -name '*.dylib' \) -print | sort -r)
+          codesign --force --sign "$IDENTITY" --entitlements "$RUNNER_TEMP/entitlements.plist" --timestamp=none "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p "$RUNNER_TEMP/signed-ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/signed-ipa/Payload/"
+          (cd "$RUNNER_TEMP/signed-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-signed.ipa" Payload)
+          /usr/bin/unzip -t "$GITHUB_WORKSPACE/KidTerm-signed.ipa"
+          echo "Signed IPA created for bundle $BUNDLE_ID."
+
+      - name: Upload signed iPhone IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: KidTerm-signed-iPhone-IPA
+          path: KidTerm-signed.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Clean signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/kidterm-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/distribution.p12" "$RUNNER_TEMP/profile.mobileprovision" "$RUNNER_TEMP/profile.plist" "$RUNNER_TEMP/entitlements.plist"
