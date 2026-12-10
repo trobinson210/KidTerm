@@ -1,6 +1,6 @@
 import SwiftUI
 
-private struct KidTermMascot: Identifiable {
+struct KidTermMascot: Identifiable {
     let id: String
     let name: String
     let title: String
