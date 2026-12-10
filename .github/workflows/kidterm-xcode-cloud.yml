@@ -10,7 +10,12 @@ on:
         default: both
         options: [simulator, archive, both]
   push:
-    branches: [main, 'feature/**']
+    branches: [main, 'feature/**', 'fix/**']
+    paths:
+      - 'KidTerm-upload.zip'
+      - '.github/workflows/kidterm-xcode-cloud.yml'
+      - '.github/scripts/patch_kidterm_xcode_cloud.py'
+  pull_request:
     paths:
       - 'KidTerm-upload.zip'
       - '.github/workflows/kidterm-xcode-cloud.yml'
@@ -138,7 +143,7 @@ jobs:
           "$PB" -c 'Print :CFBundleShortVersionString' "$P"
 
       - name: Build iOS Simulator app
-        if: ${{ github.event_name == 'push' || inputs.build_mode == 'simulator' || inputs.build_mode == 'both' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_mode == 'simulator' || inputs.build_mode == 'both' }}
         run: |
           set -euo pipefail
           cd _kidterm_source
