@@ -91,6 +91,7 @@ jobs:
           test -s _kidterm_source/MascotUniverseView.swift
           grep -n 'MascotUniverseView()' _kidterm_source/Views.swift
           test -s _kidterm_source/Resources/MascotUniverse/characters.json
+          python3 -m unittest discover -s MascotUniverse/tests -v
 
       - name: Bundle offline Python, libraries and MathMind
         run: |
