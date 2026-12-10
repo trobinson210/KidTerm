@@ -51,6 +51,10 @@ jobs:
               exit 1
             fi
           done
+          if [[ "$SIGNING_MODE" != "development" && "$SIGNING_MODE" != "distribution" ]]; then
+            echo "::error::Unsupported signing mode: $SIGNING_MODE"
+            exit 1
+          fi
 
       - name: Download unsigned build artifact
         uses: actions/download-artifact@v4
@@ -80,6 +84,8 @@ jobs:
           security import "$RUNNER_TEMP/distribution.p12" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
+          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$PROFILE_PLIST"
           PROFILE_DEBUG=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:get-task-allow' "$PROFILE_PLIST" 2>/dev/null || echo false)
           PROFILE_DEVICES=$(/usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$PROFILE_PLIST" >/dev/null 2>&1 && echo true || echo false)
           if [[ "$SIGNING_MODE" == "development" ]]; then
@@ -101,8 +107,6 @@ jobs:
             echo "::error::The imported P12 does not contain a usable $IDENTITY_LABEL signing identity."
             exit 1
           fi
-          PROFILE_PLIST="$RUNNER_TEMP/profile.plist"
-          security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" > "$PROFILE_PLIST"
           PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
           PROFILE_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PROFILE_PLIST")
           APP_IDENTIFIER=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$PROFILE_PLIST")
