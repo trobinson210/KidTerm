@@ -75,14 +75,14 @@ class MascotEngine:
         text = request.casefold()
         if preferred_character:
             mascot = self.get_character(preferred_character)
+        elif any(word in text for word in ("challenge", "practice", "quiz", "solve")):
+            mascot = self.get_character("DragonMath")
         elif any(word in text for word in ("math", "equation", "quaternion", "calculate")):
             mascot = self.get_character("MathWise")
         elif any(word in text for word in ("geometry", "3d", "shape", "coordinate")):
             mascot = self.get_character("GeoFox")
         elif any(word in text for word in ("pattern", "algorithm", "debug", "bug")):
             mascot = self.get_character("PatternPanda")
-        elif any(word in text for word in ("challenge", "practice", "quiz", "solve")):
-            mascot = self.get_character("DragonMath")
         elif any(word in text for word in ("invent", "science", "experiment", "research")):
             mascot = self.get_character("SpaceCat")
         else:
