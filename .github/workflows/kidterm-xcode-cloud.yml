@@ -156,7 +156,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO build
 
       - name: Build and package unsigned iOS device app
-        if: ${{ github.event_name == 'push' || inputs.build_mode == 'archive' || inputs.build_mode == 'both' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_mode == 'archive' || inputs.build_mode == 'both' }}
         run: |
           set -euo pipefail
           cd _kidterm_source
