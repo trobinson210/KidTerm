@@ -54,3 +54,13 @@
 - Updated the Xcode Cloud workflow to run mascot unit tests and trigger when Mascot Universe source changes.
 - Implementation status: character profiles, routing scaffold, schema, and UI shell are committed on `feat/mascot-universe-foundation`. The default provider explicitly reports that live AI is not connected. Production 3D models, animation rigs/clips, voice, speech recognition, persistent companion memory, and live local/remote AI adapters remain future implementation work.
 - The original `KidTerm-upload.zip` was not rewritten; integration is applied as a tracked source overlay during the cloud build.
+
+
+## 2026-12-10 — Mascot AI, voice, memory, and integration services (milestones 3–6)
+
+- Added a local Ollama-compatible chat provider, OpenAI-compatible remote provider, and local-first policy. Remote fallback is disabled unless explicitly enabled; remote API credentials are read from an environment/host secret and are not embedded in source.
+- Added native iOS speech recognition and text-to-speech service. The build overlay injects Speak/Stop and Read Aloud controls; the device app plist receives microphone and speech-recognition purpose strings.
+- Added opt-in SQLite companion memory for preferences, project summaries, and learning progress, with expiry, list/export/delete, and clear-on-consent-revocation behavior. Secrets and credentials are excluded.
+- Added default-deny capability permissions, short-lived single-use approval tokens, and a typed integration registry for terminal, internal computer/build, MathMind, TriGear, and GitHub adapter contracts.
+- Added automated tests for provider fallback, missing remote credentials, memory consent/deletion, integration registration, and approval replay prevention.
+- Boundary: these are provider/service frameworks and integration contracts. Actual local model availability, user-supplied remote endpoint/key configuration, host-side secure credential storage, and concrete KidTerm/MathMind/TriGear/GitHub callbacks must be wired by the app runtime before live AI or external tool execution is available. Unregistered adapters correctly report not connected. Voice requires runtime iOS permissions.
