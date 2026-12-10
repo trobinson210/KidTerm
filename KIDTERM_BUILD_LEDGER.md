@@ -44,3 +44,13 @@
 - The workflow continues to keep certificate/profile material in protected GitHub environment secrets, validates the profile team and KidTerm bundle ID, signs nested code before the app, verifies the signature, and packages the IPA.
 - Documented free Personal Team setup, required secrets, mode selection, device restrictions, and the short provisioning lifetime.
 - This change adds workflow support only. It does not create the Apple certificate/profile, register the iPhone, run the signing job, or prove an IPA installs. Those steps require the user's Apple Account and signing assets.
+
+## 2026-12-10 — KidTerm Mascot Universe foundation
+
+- Created the official six-character registry: K-T, MathWise, GeoFox, PatternPanda, DragonMath, and SpaceCat.
+- Added a deterministic, offline-safe Python routing core and unit tests. The core produces proposed action plans only; it does not execute terminal commands or claim unverified success.
+- Added a versioned mascot event schema and implementation notes.
+- Added a native SwiftUI Mascots hub scaffold and a build-time overlay installer that adds the tab and bundles the profile, Python core, and event schema into the extracted app source.
+- Updated the Xcode Cloud workflow to run mascot unit tests and trigger when Mascot Universe source changes.
+- Implementation status: character profiles, routing scaffold, schema, and UI shell are committed on `feat/mascot-universe-foundation`. The default provider explicitly reports that live AI is not connected. Production 3D models, animation rigs/clips, voice, speech recognition, persistent companion memory, and live local/remote AI adapters remain future implementation work.
+- The original `KidTerm-upload.zip` was not rewritten; integration is applied as a tracked source overlay during the cloud build.
