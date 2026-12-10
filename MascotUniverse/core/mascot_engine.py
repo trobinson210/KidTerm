@@ -10,7 +10,12 @@ from typing import Any, Mapping
 import json
 from pathlib import Path
 
-PROFILE_PATH = Path(__file__).resolve().parents[1] / "profiles" / "characters.json"
+_MODULE_DIR = Path(__file__).resolve().parent
+PROFILE_PATH = (
+    _MODULE_DIR / "characters.json"
+    if (_MODULE_DIR / "characters.json").is_file()
+    else _MODULE_DIR.parent / "profiles" / "characters.json"
+)
 
 
 @dataclass(frozen=True)
