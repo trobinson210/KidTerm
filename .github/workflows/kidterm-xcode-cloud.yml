@@ -1,0 +1,180 @@
+name: KidTerm Xcode Cloud Computer
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Select the remote macOS build
+        required: true
+        type: choice
+        default: both
+        options: [simulator, archive, both]
+  push:
+    branches: [main]
+    paths:
+      - 'KidTerm-upload.zip'
+      - '.github/workflows/kidterm-xcode-cloud.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kidterm-xcode-cloud-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  xcode:
+    name: Remote macOS Xcode build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        name: Check out KidTerm
+
+      - name: Report Xcode environment
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcode-select -p
+          sw_vers
+
+      - name: Extract and prepare KidTerm source
+        run: |
+          set -euo pipefail
+          test -f KidTerm-upload.zip
+          mkdir -p _kidterm_source
+          unzip -q KidTerm-upload.zip -d _kidterm_source
+          test -f _kidterm_source/project.yml
+          mkdir -p _kidterm_source/Resources
+          if [[ -f _kidterm_source/WebGrab.swift ]]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          p = Path("_kidterm_source/WebGrab.swift")
+          source = p.read_text()
+          bad = 'self.status = "\\(label) \\(i + 1) of \\(todo.count)…"'
+          fixed = 'DispatchQueue.main.async { self.status = "\\(label) \\(i + 1) of \\(todo.count)…" }'
+          if bad in source:
+              p.write_text(source.replace(bad, fixed, 1))
+              print("Applied main-queue compatibility patch.")
+          elif fixed in source:
+              print("Compatibility patch already present.")
+          else:
+              print("Expected assignment not found; source left unchanged.")
+          PY
+          fi
+
+      - name: Bundle offline Python, libraries and MathMind
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          R="$PWD/Resources"
+          mkdir -p "$R/pyodide" "$R/libs" "$R/mathmind"
+          V=0.26.4
+          curl -fsSL -o /tmp/pyodide.tar.bz2 "https://github.com/pyodide/pyodide/releases/download/$V/pyodide-core-$V.tar.bz2"
+          tar -xjf /tmp/pyodide.tar.bz2 -C /tmp
+          for f in pyodide.js pyodide.asm.js pyodide.asm.wasm python_stdlib.zip pyodide-lock.json; do
+            test -f "/tmp/pyodide/$f"
+            cp "/tmp/pyodide/$f" "$R/pyodide/"
+          done
+          cd "$R/libs"
+          for u in p5@1.9.4/lib/p5.min.js three@0.149.0/build/three.min.js d3@7.9.0/dist/d3.min.js matter-js@0.19.0/build/matter.min.js chart.js@4.4.1/dist/chart.umd.js; do
+            curl -fsSL -O "https://cdn.jsdelivr.net/npm/$u"
+          done
+          cd ../..
+          test -f mmx_py.zip
+          cp mmx_py.zip "$R/mathmind/"
+          curl -fsSL -o "$R/mathmind/numpy-1.26.4-cp312-cp312-pyodide_2024_0_wasm32.whl" "https://cdn.jsdelivr.net/pyodide/v$V/full/numpy-1.26.4-cp312-cp312-pyodide_2024_0_wasm32.whl"
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate and detect Xcode scheme
+        id: project
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          xcodegen generate --spec project.yml
+          PROJECT="$(find . -maxdepth 1 -name '*.xcodeproj' -print -quit)"
+          test -n "$PROJECT"
+          xcodebuild -list -json -project "$PROJECT" > "$RUNNER_TEMP/xcode-list.json"
+          SCHEME="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print((d.get("project",{}).get("schemes") or [""])[0])' "$RUNNER_TEMP/xcode-list.json")"
+          test -n "$SCHEME"
+          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
+          echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
+          echo "Detected scheme: $SCHEME"
+
+      - name: Normalize app bundle metadata
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          P=Config/Info.plist
+          test -f "$P"
+          PB=/usr/libexec/PlistBuddy
+          "$PB" -c "Delete :CFBundleIdentifier" "$P" 2>/dev/null || true
+          "$PB" -c "Add :CFBundleIdentifier string com.tridall.kidterm" "$P"
+          "$PB" -c 'Print :CFBundleExecutable' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleExecutable string $(EXECUTABLE_NAME)' "$P"
+          "$PB" -c 'Print :CFBundlePackageType' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundlePackageType string APPL' "$P"
+          "$PB" -c 'Print :CFBundleVersion' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleVersion string 1' "$P"
+          "$PB" -c 'Print :CFBundleShortVersionString' "$P" >/dev/null 2>&1 || "$PB" -c 'Add :CFBundleShortVersionString string 1.0' "$P"
+
+      - name: Build iOS Simulator app
+        if: ${{ github.event_name == 'push' || inputs.build_mode == 'simulator' || inputs.build_mode == 'both' }}
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          xcodebuild -project "${{ steps.project.outputs.project }}" \
+            -scheme "${{ steps.project.outputs.scheme }}" \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/KidTermSimulator" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm \
+            GENERATE_INFOPLIST_FILE=YES INFOPLIST_KEY_CFBundleIdentifier=com.tridall.kidterm \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Create unsigned iOS device archive
+        if: ${{ github.event_name == 'push' || inputs.build_mode == 'archive' || inputs.build_mode == 'both' }}
+        run: |
+          set -euo pipefail
+          cd _kidterm_source
+          xcodebuild -project "${{ steps.project.outputs.project }}" \
+            -scheme "${{ steps.project.outputs.scheme }}" \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/KidTerm.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/KidTermArchiveDerived" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm CODE_SIGNING_ALLOWED=NO archive
+          APP="$(find "$RUNNER_TEMP/KidTerm.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "$APP"
+          mkdir -p "$RUNNER_TEMP/unsigned-ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/unsigned-ipa/Payload/"
+          (cd "$RUNNER_TEMP/unsigned-ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa" Payload)
+          echo "Unsigned archive and IPA created; signing is required for installation."
+
+      - name: Write build report
+        if: always()
+        run: |
+          {
+            echo "# KidTerm Xcode Cloud Computer"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Bundle ID: com.tridall.kidterm"
+            xcodebuild -version
+            if [[ -d "$RUNNER_TEMP/KidTerm.xcarchive" ]]; then echo "- Archive: created (unsigned)"; else echo "- Archive: not created"; fi
+            if [[ -f KidTerm-unsigned.ipa ]]; then echo "- IPA: unsigned; not directly installable"; fi
+          } > KidTerm-Xcode-build-report.md
+          cat KidTerm-Xcode-build-report.md
+
+      - name: Upload Xcode outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KidTerm-Xcode-Computer-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/KidTermSimulator/Build/Products/Debug-iphonesimulator/*.app
+            ${{ runner.temp }}/KidTerm.xcarchive
+            KidTerm-unsigned.ipa
+            KidTerm-Xcode-build-report.md
+          if-no-files-found: warn
+          compression-level: 1
+          retention-days: 14
