@@ -1,0 +1,127 @@
+name: KidTerm v7 iOS Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'KidTerm-FULL-PACKAGE-v7.zip'
+      - 'KidTerm-upload.zip'
+      - '.github/workflows/kidterm-v7-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: Extract v7, generate Xcode project, build and package
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Select and extract package
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f KidTerm-FULL-PACKAGE-v7.zip ]]; then
+            PACKAGE=KidTerm-FULL-PACKAGE-v7.zip
+          elif [[ -f KidTerm-upload.zip ]]; then
+            PACKAGE=KidTerm-upload.zip
+          else
+            echo "::error::Upload KidTerm-FULL-PACKAGE-v7.zip to the repository root."
+            exit 1
+          fi
+          mkdir -p _package
+          unzip -q "$PACKAGE" -d _package
+          PROJECT_SPEC="$(find _package -type f -name project.yml -print -quit)"
+          if [[ -z "$PROJECT_SPEC" ]]; then
+            echo "::error::No project.yml found in the uploaded package."
+            find _package -maxdepth 4 -type f | head -200
+            exit 1
+          fi
+          SOURCE_DIR="$(dirname "$PROJECT_SPEC")"
+          mkdir -p _kidterm_source
+          cp -R "$SOURCE_DIR/." _kidterm_source/
+          cd _kidterm_source
+          test -s project.yml
+          test -s mmx_py.zip
+          mkdir -p Config Resources/pyodide Resources/libs Resources/mathmind
+          cp mmx_py.zip Resources/mathmind/
+          echo "KIDTERM_SOURCE=$GITHUB_WORKSPACE/_kidterm_source" >> "$GITHUB_ENV"
+          echo "Package source: $SOURCE_DIR"
+          echo "Swift files: $(find . -maxdepth 1 -name '*.swift' | wc -l | tr -d ' ')"
+
+      - name: Bundle offline Python runtime and libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$KIDTERM_SOURCE"
+          V=0.26.4
+          curl -fsSL -o "$RUNNER_TEMP/pyodide.tar.bz2" "https://github.com/pyodide/pyodide/releases/download/$V/pyodide-core-$V.tar.bz2"
+          mkdir -p "$RUNNER_TEMP/pyodide"
+          tar -xjf "$RUNNER_TEMP/pyodide.tar.bz2" -C "$RUNNER_TEMP"
+          for f in pyodide.js pyodide.asm.js pyodide.asm.wasm python_stdlib.zip pyodide-lock.json; do
+            test -s "$RUNNER_TEMP/pyodide/$f"
+            cp "$RUNNER_TEMP/pyodide/$f" Resources/pyodide/
+          done
+          curl -fsSL -o Resources/mathmind/numpy-1.26.4-cp312-cp312-pyodide_2024_0_wasm32.whl "https://cdn.jsdelivr.net/pyodide/v$V/full/numpy-1.26.4-cp312-cp312-pyodide_2024_0_wasm32.whl"
+          curl -fsSL -o Resources/libs/p5.min.js https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js
+          curl -fsSL -o Resources/libs/three.min.js https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js
+          curl -fsSL -o Resources/libs/d3.min.js https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js
+          curl -fsSL -o Resources/libs/matter.min.js https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js
+          curl -fsSL -o Resources/libs/chart.umd.js https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js
+          du -sh Resources/*
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate and validate Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$KIDTERM_SOURCE"
+          xcodegen generate --spec project.yml
+          test -d KidTerm.xcodeproj
+          xcodebuild -list -project KidTerm.xcodeproj
+
+      - name: Build iOS Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$KIDTERM_SOURCE"
+          xcodebuild -project KidTerm.xcodeproj -scheme KidTerm -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/KidTermSimulator" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Build unsigned iOS device app and package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$KIDTERM_SOURCE"
+          xcodebuild -project KidTerm.xcodeproj -scheme KidTerm -configuration Release -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/KidTermDevice" \
+            PRODUCT_BUNDLE_IDENTIFIER=com.tridall.kidterm \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          APP="$RUNNER_TEMP/KidTermDevice/Build/Products/Release-iphoneos/KidTerm.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist" | grep -Fx 'com.tridall.kidterm'
+          mkdir -p "$GITHUB_WORKSPACE/ipa/Payload"
+          cp -R "$APP" "$GITHUB_WORKSPACE/ipa/Payload/"
+          (cd "$GITHUB_WORKSPACE/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa" Payload)
+          unzip -t "$GITHUB_WORKSPACE/KidTerm-unsigned.ipa"
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: KidTerm-v7-iOS-build
+          path: |
+            KidTerm-unsigned.ipa
+            ${{ runner.temp }}/KidTermSimulator/Build/Products/Debug-iphonesimulator/*.app
+          if-no-files-found: warn
+          compression-level: 1
