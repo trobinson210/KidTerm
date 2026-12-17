@@ -44,6 +44,9 @@ jobs:
           mkdir -p _kidterm_source
           cp -R "$SOURCE_DIR/." _kidterm_source/
           cd _kidterm_source
+          # Backfill the missing source file from the repository when using the older upload archive.
+          if [[ ! -s PredictFirst.swift ]]; then cp "$GITHUB_WORKSPACE/PredictFirst.swift" PredictFirst.swift; fi
+          test -s PredictFirst.swift
           test -s project.yml
           test -s mmx_py.zip
           mkdir -p Config Resources/pyodide Resources/libs Resources/mathmind
